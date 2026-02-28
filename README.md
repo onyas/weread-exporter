@@ -2,6 +2,8 @@
 
 将微信读书的划线、笔记和书评导出为 Markdown 文件。
 
+之前都是用的Obsidian的微信读书插件，但是这个插件[obsidian-weread-plugin](https://github.com/zhaohongxuan/obsidian-weread-plugin)最近都登录不了，无法同步笔记，所以就把里面的功能迁移到这个mac桌面端应用上了，可以无缝衔接使用
+
 ![主界面](assets/dashboard.png)
 
 ## 功能特性
