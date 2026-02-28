@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';">
+  <title>WeRead Exporter</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Title Bar -->
+    <div class="titlebar">
+      <h1>WeRead Exporter</h1>
+      <div class="user-badge" id="userBadge">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="userName">未登录</span>
+      </div>
+    </div>
+
+    <!-- Toolbar -->
+    <div class="toolbar">
+      <button class="btn" id="btnLogin">
+        <span class="icon">👤</span> 登录
+      </button>
+      <button class="btn" id="btnLogout" style="display:none;">
+        <span class="icon">🚪</span> 退出登录
+      </button>
+
+      <div class="folder-display" id="folderDisplay" title="点击选择保存目录">
+        <span class="icon">📁</span>
+        <span class="path" id="folderPath">点击选择保存目录</span>
+      </div>
+
+      <div class="spacer"></div>
+
+      <button class="btn" id="btnSettings">
+        <span class="icon">⚙️</span> 设置
+      </button>
+      <button class="btn" id="btnOpenFolder">
+        <span class="icon">📂</span> 打开目录
+      </button>
+      <button class="btn" id="btnForceSync">
+        <span class="icon">🔄</span> 全量同步
+      </button>
+      <button class="btn primary" id="btnSync">
+        <span class="icon">⬇️</span> 增量同步
+      </button>
+    </div>
+
+    <!-- Main Content -->
+    <div class="main-content">
+      <!-- Progress -->
+      <div class="progress-container" id="progressContainer">
+        <div class="progress-bar-wrapper">
+          <div class="progress-bar" id="progressBar"></div>
+        </div>
+        <div class="progress-text" id="progressText"></div>
+      </div>
+
+      <!-- Welcome / Log -->
+      <div class="log-area" id="logArea">
+        <div class="welcome" id="welcomeView">
+          <div class="icon-large">📚</div>
+          <h2>微信读书笔记导出工具</h2>
+          <p>登录微信读书账号，选择保存目录，即可将书籍的高亮划线、读书笔记、书评等导出为 Markdown 文件。</p>
+          <p style="font-size:12px;opacity:0.7;">增量同步仅更新有变化的书籍，全量同步会重新导出所有书籍。</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings Panel -->
+    <div class="settings-panel" id="settingsPanel">
+      <div class="settings-content">
+        <div class="setting-item">
+          <label>文件名格式</label>
+          <select id="settingFileNameType">
+            <option value="BOOK_NAME">书名</option>
+            <option value="BOOK_NAME_AUTHOR">书名-作者</option>
+            <option value="BOOK_NAME_BOOKID">书名-ID</option>
+            <option value="BOOK_ID">ID</option>
+          </select>
+        </div>
+        <div class="setting-item">
+          <label>子文件夹方式</label>
+          <select id="settingSubFolderType">
+            <option value="-1">无</option>
+            <option value="category">按分类</option>
+            <option value="title">按书名</option>
+          </select>
+        </div>
+        <div class="setting-item">
+          <label>最低划线数</label>
+          <input type="number" id="settingNoteCountLimit" value="-1" min="-1">
+        </div>
+        <div class="setting-item setting-toggle">
+          <label>导出公众号文章</label>
+          <label class="toggle-switch">
+            <input type="checkbox" id="settingSaveArticle" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+        <div class="setting-item setting-toggle">
+          <label>保存阅读信息</label>
+          <label class="toggle-switch">
+            <input type="checkbox" id="settingSaveReadingInfo" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+        <div class="setting-item setting-toggle">
+          <label>去除模板空行</label>
+          <label class="toggle-switch">
+            <input type="checkbox" id="settingTrimBlocks">
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <!-- Status Bar -->
+    <div class="statusbar">
+      <span id="statusText">就绪</span>
+      <div class="spacer"></div>
+      <span id="versionText">v1.0.0</span>
+    </div>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>
