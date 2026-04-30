@@ -1,6 +1,6 @@
 {
   "name": "weread-exporter",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "WeRead Markdown Exporter - Export WeChat Reading highlights and notes to Markdown",
   "main": "dist/main.js",
   "scripts": {
@@ -42,6 +42,7 @@
     "appId": "com.weread.exporter",
     "productName": "WeRead Exporter",
     "asar": true,
+    "afterPack": "scripts/sign-mac-ad-hoc.js",
     "files": [
       "dist/**/*",
       "!dist/**/*.map"
