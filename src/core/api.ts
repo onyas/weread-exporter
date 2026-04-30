@@ -50,6 +50,24 @@ export default class ApiManager {
 		return headers;
 	}
 
+	private isAuthExpiredResponse(resp: Response, json: any): boolean {
+		const errCode = json && (json.errcode ?? json.errCode);
+		return resp.status === 401 || Number(errCode) === -2012;
+	}
+
+	private async assertAuthenticatedResponse(resp: Response, json: any, action: string): Promise<void> {
+		if (!this.isAuthExpiredResponse(resp, json)) {
+			return;
+		}
+		logger(`${action}失败：微信读书详情接口登录态失效，正在尝试刷新...`);
+		await this.refreshCookie();
+		throw new Error(`${action}失败：微信读书登录态失效，请重新扫码登录`);
+	}
+
+	private isAuthExpiredError(error: unknown): boolean {
+		return error instanceof Error && error.message.includes('登录态失效');
+	}
+
 	async refreshCookie(): Promise<boolean> {
 		const settings = getSettings();
 		
@@ -174,9 +192,7 @@ export default class ApiManager {
 				headers: this.getHeaders()
 			});
 			const json = await resp.json();
-			if (json.errCode === -2012 || json.errcode === -2012 || resp.status === 401) {
-				await this.refreshCookie();
-			}
+			await this.assertAuthenticatedResponse(resp, json, '获取书籍详情');
 			return json;
 		} catch (e) {
 			logger('获取书籍详情出错: ' + (e as Error).message);
@@ -189,9 +205,12 @@ export default class ApiManager {
 				method: 'GET',
 				headers: this.getHeaders()
 			});
-			return await resp.json();
+			const json = await resp.json();
+			await this.assertAuthenticatedResponse(resp, json, '获取划线');
+			return json;
 		} catch (e) {
-			logger('获取划线出错: ' + bookId);
+			if (this.isAuthExpiredError(e)) throw e;
+			logger('获取划线出错: ' + bookId + ' - ' + (e as Error).message);
 			return { synckey: 0, updated: [], removed: [], chapters: [], book: {} as any };
 		}
 	}
@@ -203,9 +222,12 @@ export default class ApiManager {
 				method: 'GET',
 				headers: this.getHeaders()
 			});
-			return await resp.json();
+			const json = await resp.json();
+			await this.assertAuthenticatedResponse(resp, json, '获取书评');
+			return json;
 		} catch (e) {
-			logger('获取书评出错: ' + bookId);
+			if (this.isAuthExpiredError(e)) throw e;
+			logger('获取书评出错: ' + bookId + ' - ' + (e as Error).message);
 			return { synckey: 0, totalCount: 0, reviews: [], removed: [], atUsers: [], refUsers: [], columns: [], hasMore: 0 };
 		}
 	}
@@ -218,9 +240,12 @@ export default class ApiManager {
 				headers: this.getHeaders(),
 				body: JSON.stringify({ bookIds: [bookId] })
 			});
-			return await resp.json();
+			const json = await resp.json();
+			await this.assertAuthenticatedResponse(resp, json, '获取章节');
+			return json;
 		} catch (e) {
-			logger('获取章节出错: ' + bookId);
+			if (this.isAuthExpiredError(e)) throw e;
+			logger('获取章节出错: ' + bookId + ' - ' + (e as Error).message);
 			return { data: [] };
 		}
 	}
@@ -265,6 +290,6 @@ export default class ApiManager {
 				cookie.value = newCookie.value;
 			}
 		});
-		setCookies(cookies);
+		setCookies(cookies, { preserveTokens: true });
 	}
 }

@@ -88,11 +88,13 @@ export function setSetting<K extends keyof WereadSettings>(key: K, value: Weread
 	store!.set(key, value);
 }
 
-export function setCookies(cookies: Cookie[]): void {
+export function setCookies(cookies: Cookie[], options: { preserveTokens?: boolean } = {}): void {
 	if (!store) initSettings();
 	store!.set('cookies', cookies);
-	store!.set('skey', '');
-	store!.set('refreshToken', '');
+	if (!options.preserveTokens) {
+		store!.set('skey', '');
+		store!.set('refreshToken', '');
+	}
 	store!.set('lastCookieTime', Date.now());
 	store!.set('isCookieValid', true);
 
@@ -106,14 +108,22 @@ export function setCookies(cookies: Cookie[]): void {
 	}
 }
 
-export function setAuthTokens(vid: string, skey: string, refreshToken: string, userName: string): void {
+export function setAuthTokens(
+	vid: string,
+	skey: string,
+	refreshToken: string,
+	userName: string,
+	cookies?: Cookie[]
+): void {
 	if (!store) initSettings();
 	const prevRefreshToken = store!.get('refreshToken') || '';
 	store!.set('userVid', vid);
 	store!.set('skey', skey);
 	store!.set('refreshToken', refreshToken || prevRefreshToken);
 	store!.set('user', userName);
-	store!.set('cookies', []);
+	if (cookies) {
+		store!.set('cookies', cookies);
+	}
 	store!.set('lastCookieTime', Date.now());
 	store!.set('isCookieValid', true);
 }

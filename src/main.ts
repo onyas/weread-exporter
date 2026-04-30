@@ -3,6 +3,7 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  session,
 } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -48,6 +49,54 @@ function sendToRenderer(channel: string, ...args: any[]): void {
 	if (mainWindow && !mainWindow.isDestroyed()) {
 		mainWindow.webContents.send(channel, ...args);
 	}
+}
+
+function safeDecodeURIComponent(value: string): string {
+	try {
+		return decodeURIComponent(value);
+	} catch (e) {
+		return value;
+	}
+}
+
+function normalizeWereadSessionCookies(electronCookies: any[]): any[] {
+	return electronCookies
+		.filter((c) => c.domain?.includes('weread.qq.com') || c.domain?.includes('.qq.com'))
+		.map((c) => ({
+			name: c.name,
+			value: c.value,
+			domain: c.domain,
+			path: c.path,
+			secure: c.secure,
+			httpOnly: c.httpOnly,
+			expires: c.expirationDate ? new Date(c.expirationDate * 1000) : undefined
+		}));
+}
+
+function hasWereadAuthCookies(cookies: any[]): boolean {
+	const names = new Set(cookies.map((cookie) => cookie.name));
+	return names.has('wr_skey') && (names.has('wr_vid') || names.has('wr_localvid'));
+}
+
+async function hydrateCookiesFromDefaultSession(): Promise<void> {
+	const settings = getSettings();
+	if (!settings.userVid || !settings.skey || settings.cookies.length > 0) {
+		return;
+	}
+
+	const electronCookies = await session.defaultSession.cookies.get({});
+	const cookies = normalizeWereadSessionCookies(electronCookies as any[]);
+	if (!hasWereadAuthCookies(cookies)) {
+		return;
+	}
+
+	setAuthTokens(
+		settings.userVid,
+		settings.skey,
+		settings.refreshToken,
+		settings.user || settings.userVid,
+		cookies as any
+	);
 }
 
 function openLoginWindow(): void {
@@ -239,13 +288,13 @@ function openLoginWindow(): void {
 		if (loginCaptured || !loginWindow || loginWindow.isDestroyed()) return;
 		loginCaptured = true;
 
-		const electronCookies = await ses.cookies.get({ url: 'https://weread.qq.com' });
-		const wrName = electronCookies.find((c) => c.name === 'wr_name');
+		const sessionCookies = await getWereadSessionCookies(8, 250);
+		const wrName = sessionCookies.find((c) => c.name === 'wr_name');
 		const runtimeAuth = await extractRuntimeAuthFromPage();
-		const userName = runtimeAuth?.name || (wrName?.value ? decodeURIComponent(wrName.value) : vid);
+		const userName = runtimeAuth?.name || (wrName?.value ? safeDecodeURIComponent(wrName.value) : vid);
 		const refreshToken = runtimeAuth?.vid === vid ? runtimeAuth.refreshToken : '';
 
-		setAuthTokens(vid, skey, refreshToken, userName);
+		setAuthTokens(vid, skey, refreshToken, userName, sessionCookies as any);
 		sendToRenderer('login-status', { loggedIn: true, user: userName });
 		loginWindow?.close();
 	}
@@ -253,10 +302,23 @@ function openLoginWindow(): void {
 	function extractOAuthParams(rawUrl: string): { code: string; state: string } | null {
 		try {
 			const parsed = new URL(rawUrl);
-			const code = (parsed.searchParams.get('code') || '').trim();
-			const state = (parsed.searchParams.get('state') || '').trim();
-			if (code) {
-				return { code, state };
+			const sources = [
+				parsed.search,
+				parsed.hash.includes('?') ? parsed.hash.slice(parsed.hash.indexOf('?') + 1) : '',
+				parsed.hash.includes('&') ? parsed.hash.slice(parsed.hash.indexOf('&') + 1) : '',
+				parsed.hash
+			];
+
+			for (const source of sources) {
+				const query = source.replace(/^[#?]/, '');
+				if (!query) continue;
+
+				const params = new URLSearchParams(query);
+				const code = (params.get('code') || '').trim();
+				const state = (params.get('state') || '').trim();
+				if (code) {
+					return { code, state };
+				}
 			}
 		} catch (e) {}
 		return null;
@@ -282,7 +344,7 @@ function openLoginWindow(): void {
 						const payload = ${JSON.stringify(payload)};
 						const resp = await fetch('/api/login/wxCode', {
 							method: 'POST',
-							credentials: 'omit',
+							credentials: 'include',
 							headers: {
 								'Accept': 'application/json',
 								'Content-Type': 'application/json'
@@ -301,19 +363,48 @@ function openLoginWindow(): void {
 				})();
 			`);
 
-			if (result?.ok && result?.data?.succeed && result?.data?.accessToken && result?.data?.vid) {
+			const resultData = result?.data || {};
+			const exchangedAuth = normalizeRuntimeAuthCandidate({
+				vid: resultData.vid || resultData.userVid || resultData.localvid || resultData.user?.vid,
+				skey:
+					resultData.accessToken ||
+					resultData.skey ||
+					resultData.token ||
+					resultData.user?.accessToken ||
+					resultData.user?.skey ||
+					resultData.user?.token,
+				refreshToken: resultData.refreshToken || resultData.user?.refreshToken,
+				name:
+					resultData.name ||
+					resultData.userName ||
+					resultData.nickname ||
+					resultData.user?.name ||
+					resultData.user?.userName ||
+					resultData.user?.nickname ||
+					resultData.user?.nick
+			});
+			const hasLoginError = Boolean(
+				resultData.errcode ||
+				resultData.errCode ||
+				resultData.succeed === false ||
+				resultData.succeed === 0
+			);
+
+			if (result?.ok && !hasLoginError && exchangedAuth) {
 				const runtimeAuth = await extractRuntimeAuthFromPage();
-				const electronCookies = await ses.cookies.get({ url: 'https://weread.qq.com' });
-				const wrName = electronCookies.find((c) => c.name === 'wr_name');
+				const sessionCookies = await getWereadSessionCookies(8, 250);
+				const wrName = sessionCookies.find((c) => c.name === 'wr_name');
 				const userName =
 					runtimeAuth?.name ||
-					(wrName?.value ? decodeURIComponent(wrName.value) : String(result.data.vid));
+					exchangedAuth.name ||
+					(wrName?.value ? safeDecodeURIComponent(wrName.value) : exchangedAuth.vid);
 				loginCaptured = true;
 				setAuthTokens(
-					String(result.data.vid),
-					String(result.data.accessToken),
-					String(result.data.refreshToken || runtimeAuth?.refreshToken || ''),
-					userName
+					exchangedAuth.vid,
+					exchangedAuth.skey,
+					String(resultData.refreshToken || runtimeAuth?.refreshToken || exchangedAuth.refreshToken || ''),
+					userName,
+					sessionCookies as any
 				);
 				sendToRenderer('login-status', { loggedIn: true, user: userName });
 				loginWindow?.close();
@@ -327,18 +418,18 @@ function openLoginWindow(): void {
 		}
 	}
 
-	function normalizeSessionCookies(electronCookies: any[]): any[] {
-		return electronCookies
-			.filter((c) => c.domain?.includes('weread.qq.com') || c.domain?.includes('.qq.com'))
-			.map((c) => ({
-				name: c.name,
-				value: c.value,
-				domain: c.domain,
-				path: c.path,
-				secure: c.secure,
-				httpOnly: c.httpOnly,
-				expires: c.expirationDate ? new Date(c.expirationDate * 1000) : undefined
-			}));
+	async function getWereadSessionCookies(retries = 1, delayMs = 0): Promise<any[]> {
+		for (let i = 0; i < retries; i++) {
+			const electronCookies = await ses.cookies.get({});
+			const normalizedCookies = normalizeWereadSessionCookies(electronCookies as any[]);
+			if (hasWereadAuthCookies(normalizedCookies) || i === retries - 1) {
+				return normalizedCookies;
+			}
+			if (delayMs > 0) {
+				await new Promise((r) => setTimeout(r, delayMs));
+			}
+		}
+		return [];
 	}
 
 	async function tryCaptureViaAuthenticatedProbe(): Promise<boolean> {
@@ -380,7 +471,7 @@ function openLoginWindow(): void {
 							const hasBooksArray = Boolean(data && Array.isArray(data.books));
 							const authenticated = resp.ok && errCode !== -2012;
 
-							if (authenticated && (hasUserObject || hasBooksArray || endpoint === '/api/user/notebook')) {
+							if (authenticated && (hasUserObject || hasBooksArray || url === '/api/user/notebook')) {
 								const user = (data && data.user) || {};
 								return {
 									authenticated: true,
@@ -408,21 +499,21 @@ function openLoginWindow(): void {
 				name: probeResult.name
 			});
 			const tokenAuth = runtimeAuth || probeAuth;
+			const normalizedCookies = await getWereadSessionCookies(4, 250);
 			if (tokenAuth) {
 				loginCaptured = true;
 				setAuthTokens(
 					tokenAuth.vid,
 					tokenAuth.skey,
 					tokenAuth.refreshToken,
-					tokenAuth.name || '微信读书用户'
+					tokenAuth.name || '微信读书用户',
+					normalizedCookies as any
 				);
 				sendToRenderer('login-status', { loggedIn: true, user: tokenAuth.name || '微信读书用户' });
 				loginWindow?.close();
 				return true;
 			}
 
-			const electronCookies = await ses.cookies.get({});
-			const normalizedCookies = normalizeSessionCookies(electronCookies as any[]);
 			if (normalizedCookies.length === 0) {
 				return false;
 			}
@@ -454,11 +545,13 @@ function openLoginWindow(): void {
 				const runtimeAuth = await extractRuntimeAuthFromPage();
 				if (!loginCaptured && runtimeAuth) {
 					loginCaptured = true;
+					const sessionCookies = await getWereadSessionCookies(4, 250);
 					setAuthTokens(
 						runtimeAuth.vid,
 						runtimeAuth.skey,
 						runtimeAuth.refreshToken,
-						runtimeAuth.name || runtimeAuth.vid
+						runtimeAuth.name || runtimeAuth.vid,
+						sessionCookies as any
 					);
 					sendToRenderer('login-status', { loggedIn: true, user: runtimeAuth.name || runtimeAuth.vid });
 					loginWindow?.close();
@@ -489,7 +582,8 @@ function openLoginWindow(): void {
 				if (result) {
 					loginCaptured = true;
 					const userName = result.name || result.vid;
-					setAuthTokens(result.vid, result.skey, result.refreshToken, userName);
+					const sessionCookies = await getWereadSessionCookies(4, 250);
+					setAuthTokens(result.vid, result.skey, result.refreshToken, userName, sessionCookies as any);
 					sendToRenderer('login-status', { loggedIn: true, user: userName });
 					loginWindow?.close();
 					return;
@@ -505,7 +599,7 @@ function openLoginWindow(): void {
 	async function tryCaptureCookiesFromSession(): Promise<boolean> {
 		if (loginCaptured || !loginWindow || loginWindow.isDestroyed()) return false;
 		const electronCookies = await ses.cookies.get({});
-		const normalizedCookies = normalizeSessionCookies(electronCookies as any[]);
+		const normalizedCookies = normalizeWereadSessionCookies(electronCookies as any[]);
 		const wrName = normalizedCookies.find((c) => c.name === 'wr_name');
 		const wrVid = normalizedCookies.find((c) => c.name === 'wr_vid');
 		const wrLocalVid = normalizedCookies.find((c) => c.name === 'wr_localvid');
@@ -515,10 +609,10 @@ function openLoginWindow(): void {
 		
 		if (wrSkey?.value && vid) {
 			loginCaptured = true;
-			const userName = wrName?.value ? decodeURIComponent(wrName.value) : vid;
+			const userName = wrName?.value ? safeDecodeURIComponent(wrName.value) : vid;
 			const runtimeAuth = await extractRuntimeAuthFromPage();
 			const refreshToken = runtimeAuth && runtimeAuth.vid === vid ? runtimeAuth.refreshToken : '';
-			setAuthTokens(vid, wrSkey.value, refreshToken, userName);
+			setAuthTokens(vid, wrSkey.value, refreshToken, userName, normalizedCookies as any);
 			sendToRenderer('login-status', { loggedIn: true, user: userName });
 			loginWindow?.close();
 			return true;
@@ -552,8 +646,8 @@ function openLoginWindow(): void {
 
 				if (skeyFromStorage) {
 					loginCaptured = true;
-					const userName = decodeURIComponent(wrName.value);
-					setAuthTokens(vid, skeyFromStorage, '', userName);
+					const userName = safeDecodeURIComponent(wrName.value);
+					setAuthTokens(vid, skeyFromStorage, '', userName, normalizedCookies as any);
 					sendToRenderer('login-status', { loggedIn: true, user: userName });
 					loginWindow?.close();
 					return true;
@@ -684,6 +778,7 @@ ipcMain.handle('select-folder', async () => {
 });
 
 ipcMain.handle('sync', async (_event, force: boolean = false) => {
+	await hydrateCookiesFromDefaultSession();
 	if (!isLoggedIn()) {
 		return { error: '请先登录微信读书' };
 	}
